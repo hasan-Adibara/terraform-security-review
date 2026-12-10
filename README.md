@@ -91,6 +91,35 @@ The engagement behind my opening deserves its detail back: the client's plan fil
 
 Terraform does not make infrastructure safer -- it makes infrastructure reproducible, and reproducibility is security-neutral: it will reproduce your least-privilege design or your confused deputy with equal fidelity. Review the plan like an attacker reading a network diagram, protect the state like a credential store, and gate the pipeline like the tier-zero principal it is -- because that is what it is.
 
+## The Dialectic
+
+Objection one: "OIDC federation replaced long-lived CI keys -- the pipeline problem is solved." Federation moved the credential from a static secret to a minted token, and in doing so moved the attack from key theft to trust-policy logic. The failures are now in the `sub` condition string, the environment protection rules, and the workflow's `permissions:` block -- all reviewed less often than the old static key was rotated. Objection two: "Policy-as-code gates catch this class." They catch the classes you encoded, which is the wrong recovery from the failure section: a conftest pass is evidence about your rule library, not about the plan. Objection three, the platform team's: "Developers would never tolerate tier-zero handling of artifacts." They tolerate it exactly as long as the handling is automatic -- backend encryption, retention limits, artifact scrubbing -- and never when it depends on remembering. The whole discipline reduces to one design question: which artifacts does your platform make dangerous by default, and can you change the default?
+
+## The End-to-End Trace
+
+How the opening breach actually unfolded, reconstructed from logs. Week minus three: a support engineer runs `terraform plan -out=tfplan.bin` locally against the legacy workspace; the CI artifact uploader, hungry for debugging context, archives the plan alongside the run. Week zero: I find the artifact store through an over-permissive IAM role in an unrelated engagement branch; listing shows 240 plan files, oldest three years. Week zero plus one hour: the legacy-env plan parses cleanly; the RDS master password sits in an output block, `sensitive = true` in the state but plaintext in the artifact. Week zero plus two hours: the IAM key from the same plan still validates -- the resource had never been replaced, so the credential never rotated. Week zero plus three hours: the apply role is reachable through the same store via OIDC-configured runners trusting a wildcard repo pattern. Total elapsed attack time, from artifact listing to apply role: an afternoon. Total time the client had spent thinking about plan files before the engagement: zero minutes -- they had a full KMS inventory, a polished PR process, and a security questionnaire that asked about S3 encryption and never about retention.
+
+## The Actor-Tier Analysis
+
+Who touches the IaC path, and what each tier actually takes.
+
+| Actor tier | IaC entry point | Prize | What stops them |
+|---|---|---|---|
+| opportunistic scanner | public repo misconfig, exposed backend | one working credential | backend access controls, data-event logging |
+| organized intrusion actor | CI artifact stores, plan retention | tier-zero apply identity | retention limits, tier-zero handling |
+| rival / supply-chain actor | module registries, PR injection | persistent pipeline control | exact OIDC sub, protected environments |
+| malicious insider | drift gap, console under pressure | unreviewed standing access | refresh-only diff telemetry |
+
+The tier reading that lands with platform teams: everyone models the scanner tier because it is the one their scanners report, but the organized tier never touches the repository at all -- it goes straight to artifact stores, because that is where credentials live without the review culture. The supply-chain tier is the one the OIDC era created: a fork-reachable apply role converts any contributor into a pipeline identity, which is why the exact `sub` match is not hygiene but the boundary itself. Prioritization follows the prizes: retention limits and artifact tier-zero handling first (they shrink every tier's prize at once), exact trust policy second, drift telemetry third.
+
+## The Detection Rule
+
+The rule that catches the IaC path mid-breach, in CloudTrail terms. Condition: an AssumeRole of the apply role (or any role with `iam:*` and `terraform`-scoped permissions) whose session source differs from the CI OIDC identity -- session issuer not the pipeline's provider, or source identity absent. Threshold: any occurrence alerts critical on production estates; the pipeline has exactly one legitimate session shape, so the baseline is trivial. Pairs with data-event logging on the backend bucket (GetObject from principals outside the CI role and the platform team's list) and a management-event rule on PutRolePolicy/SetIamPolicy where the embedded policy document contains a wildcard principal. Known false positives: break-glass access during incidents (suppress via the change ticket, then review the ticket), and tooling that assumes roles for read-only drift checks -- give those their own role rather than widening the rule. The subtle tuning point: source-identity tags on the CI role (set via `sts:SourceIdentity` in the trust policy) turn the noisy "different principal" question into a clean "missing tag" question, and missing-tag alerts are near-zero-noise.
+
+## Hunt-Next
+
+Where the IaC review discipline goes next, in yield order. First: OpenTofu and multi-backend estates -- the tooling split means some workspaces ride the S3 backend and others ride newer backends with different access models, and nobody has a single inventory of which state holds what. Second: Crossplane, Pulumi, and CDKTF estates, where the "state" is spread across Kubernetes etcd and the CI identity model differs from Terraform's; the gravity model transfers, the artifact names do not, and reviewers keep missing them. Third: module registry poisoning as an assessment surface -- private registries with write access held too broadly, and `source` URLs pinned to tags that can be re-pointed. Fourth: plan/apply separation maturity: estates where the plan identity and the apply identity are the same role, which collapses the entire review gate into one credential. Fifth: AI-assisted IaC review tooling entering pipelines with read access to state and plan artifacts -- a new tier-zero reader nobody provisioned deliberately. The reproducibility keeps getting better; the question is whether anyone audits what it reproduces.
+
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
