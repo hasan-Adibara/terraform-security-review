@@ -1,0 +1,39 @@
+# Terraform security review lab -- plan-JSON analysis drill, ~15 minutes.
+# Offline for the analyzer; a local minicloud step (optional) exercises the
+# real plan flow. No AWS account or network access required for the POC.
+#
+# SETUP:
+#   1. python v5-poc\terraform-security-review-poc.py --selftest
+#   2. Against your own estate (read-only):
+#        terraform plan -out=tfplan.bin
+#        terraform show -json tfplan.bin > tfplan.json
+#        python v5-poc\terraform-security-review-poc.py tfplan.json
+#      Run only against plans you own; the tool never applies or calls cloud.
+#   3. Local policy gate (optional, mirrors the README's conftest flow):
+#        docker run --rm -v ${PWD}:/p openpolicyagent/opa:latest \
+#          test /p/policies -v
+#
+# OPTIONAL: stand up a throwaway Terraform target with LocalStack so the
+# plan/apply cycle is fully local (nothing leaves the machine):
+#
+#   docker run -d --name localstack -p 4566:4566 localstack/localstack:latest
+#   # then a minimal main.tf with an aws_iam_role + wildcard trust:
+#   #   provider "aws" { region = "eu-west-1"
+#   #     access_key = "test"  secret_key = "test"
+#   #     endpoints { iam = "http://localhost:4566" s3 = "http://localhost:4566" } }
+#   #   resource "aws_iam_role" "lab" { name = "lab-runner"
+#   #     assume_role_policy = jsonencode({ Version = "2012-10-17"
+#   #       Statement = [{ Effect = "Allow", Principal = { AWS = "*" },
+#   #                      Action = "sts:AssumeRole" }] }) }
+#   # terraform plan -out=tfplan.bin && terraform show -json tfplan.bin > tfplan.json
+#
+# WHAT THIS LAB TEACHES: the review artifact is the plan JSON; the fixture's
+# wildcard trust and unscoped PassRole sit inside computed attributes that an
+# HCL diff hides, and the raw JSON keeps secret-shaped values that
+# `sensitive = true` never removes.
+services:
+  localstack:
+    image: localstack/localstack:latest
+    container_name: tf-lab-localstack
+    ports:
+      - "4566:4566"
